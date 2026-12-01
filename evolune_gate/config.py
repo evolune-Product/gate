@@ -1,4 +1,8 @@
-"""Load `.evolune/gate.yml` (or JSON) from the checked-out repository.
+"""Parse `.evolune/gate.yml` (or JSON).
+
+The Action reads the file from the pull request's base branch through the
+API (`parse_rules`), never from the checkout, which holds the pull request's
+own copy. `load_rules` reads a local file, for tools and tests.
 
 PyYAML is on every GitHub-hosted runner's system Python. Where it is not,
 the file may be JSON, or the Action installs PyYAML quietly on first use.
@@ -27,13 +31,19 @@ def _load_yaml_module():
 
 
 def load_rules(path: str) -> dict | None:
-    """The rules dict, or None when the file is absent or unreadable. A
-    `gate:` top-level key is unwrapped so the file can sit beside other
-    Evolune settings."""
+    """The rules dict from a local file, or None when it is absent."""
     if not path or not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
-        text = f.read()
+        return parse_rules(f.read(), path)
+
+
+def parse_rules(text: str | None, path: str) -> dict | None:
+    """The rules dict, or None when the text is empty or unreadable. A
+    `gate:` top-level key is unwrapped so the file can sit beside other
+    Evolune settings."""
+    if not text:
+        return None
     data = None
     if path.endswith(".json"):
         try:

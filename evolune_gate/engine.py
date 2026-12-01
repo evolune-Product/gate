@@ -27,7 +27,13 @@ import fnmatch
 import re
 from dataclasses import asdict, dataclass, field
 
-ENGINE_VERSION = "1.0.0"
+ENGINE_VERSION = "1.0.1"
+
+# Where a repository keeps its gate rules. The rules are always read from the
+# pull request's *base* branch, never from the pull request itself, and a pull
+# request that edits one of these files always needs a human approval: a change
+# must never be able to relax the rules that judge it.
+RULE_FILES = (".evolune/gate.yml", ".evolune/gate.yaml", ".evolune/gate.json", ".adlc/gate.yml")
 PREDICATE_TYPE = "https://evoluneos.com/attestations/governed-change/v1"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 
@@ -583,7 +589,7 @@ def protected_hits(ctx: GateContext, rules: GateRules) -> list[dict]:
     return hits
 
 
-def evaluate(ctx: GateContext, rules: GateRules) -> Verdict:
+def evaluate(ctx: GateContext, rules: GateRules, *, rule_files: tuple[str, ...] = RULE_FILES) -> Verdict:
     identity = identify(ctx)
     verdict = Verdict(status=STATUS_PASS, identity=identity.as_dict(), rules=rules.as_dict())
 
@@ -620,11 +626,17 @@ def evaluate(ctx: GateContext, rules: GateRules) -> Verdict:
     hits = protected_hits(ctx, rules)
     verdict.protected_hits = hits
 
+    rule_edits = sorted({f["path"] for f in ctx.files if f.get("path") in rule_files})
+
     tally = tally_approvals(ctx, rules, identity)
     have = len(tally["counted"])
     need = rules.min_approvers
-    if hits and need < 1:
+    if (hits or rule_edits) and need < 1:
         need = 1
+    if rule_edits:
+        line = (f"Edits the gate's own rules ({', '.join(rule_edits)}), so a human must approve it; "
+                f"the new rules apply only once merged.")
+        (waiting if have < need else verdict.reasons).append(line)
     if have < need:
         who = (" from " + ", ".join(rules.approver_logins)) if rules.approver_logins else ""
         waiting.append(f"{have}/{need} required human approvals{who}.")

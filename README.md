@@ -24,19 +24,30 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  statuses: write
 jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: evolune-Product/gate@v1
+        with:
+          fail-on: never
 ```
 
-Make the `gate` job a **required status check** on your default branch and the policy is enforced, not advised.
+No checkout step is needed: the gate reads the pull request and the rules through the API.
+
+## Enforcing it
+
+The gate reports its verdict as one commit status named **`Evolune Gate`**, and every run updates that same status: **success** when the policy is met (or the change is not agent-authored), **pending** while approvals are missing, **failure** when it is blocked.
+
+To make the policy binding, add a branch protection rule or ruleset on your default branch that **requires the `Evolune Gate` status**. A pull request then cannot merge until the gate passes, and it turns green the moment the right approval lands.
+
+- Require the **status**, not the job. The job runs once per event (opened, each review, each push), and GitHub keeps every run's result, so an early failing run would stay red beside the later passing one. That is why the Quick start sets `fail-on: never`.
+- **Private repositories on GitHub's Free plan cannot require status checks.** GitHub only offers branch protection there on public repositories or paid plans. Without it, the gate still evaluates, comments and sets its status, but it cannot stop a merge; it is advice.
 
 ## Rules file (optional)
 
-`.evolune/gate.yml` in the repository root:
+`.evolune/gate.yml` in the repository root. **The gate always reads it from the pull request's base branch**, never from the pull request itself, so a change cannot relax the rules that judge it. A pull request that edits the rules file always needs at least one human approval, and its new rules apply only once it is merged.
 
 ```yaml
 gate:
@@ -78,7 +89,7 @@ With an Evolune API key (scope `gate:write`), the Action sends the PR context to
           evolune-api-key: ${{ secrets.EVOLUNE_API_KEY }}
 ```
 
-Or install the **Evolune Gate GitHub App** instead of the Action: it posts a check run and one comment per PR, with no workflow file at all.
+Or install the **Evolune Gate GitHub App** instead of the Action: it keeps one `Evolune Gate` check run and one comment per PR up to date, with no workflow file at all. Require that check in your branch rule.
 
 ## Verifying an attestation
 
@@ -95,24 +106,25 @@ The envelope is standard [DSSE](https://github.com/secure-systems-lab/dsse) over
 
 | Input | Default | Meaning |
 |---|---|---|
-| `github-token` | `${{ github.token }}` | Reads the PR, posts the comment |
+| `github-token` | `${{ github.token }}` | Reads the PR and the base-branch rules; posts the comment and status |
 | `evolune-api-key` | — | Hosted mode |
 | `evolune-api-url` | `https://api.evoluneos.com` | Hosted mode endpoint |
-| `config-path` | `.evolune/gate.yml` | Rules file |
+| `config-path` | `.evolune/gate.yml` | Rules file, read from the base branch |
 | `comment` | `true` | Post and keep updating one PR comment |
-| `fail-on` | `needs_approval` | `needs_approval`, `blocked` or `never` |
+| `status-context` | `Evolune Gate` | Commit status to set and keep updating (`statuses: write`); `none` turns it off |
+| `fail-on` | `needs_approval` | When the job itself fails: `needs_approval`, `blocked` or `never`. Use `never` when a branch rule requires the status |
 | `attestation-path` | `evolune-gate-attestation.intoto.json` | Where the attestation is written |
 
 Outputs: `status`, `agent`, `operator`, `attestation-path`, `attestation-digest`, `details-url`.
 
 ## Versions
 
-`@v1` follows the latest 1.x release; pin `@v1.0.0` (or a commit SHA) for an exact version. Releases are listed in [CHANGELOG.md](CHANGELOG.md).
+`@v1` follows the latest 1.x release; pin `@v1.0.1` (or a commit SHA) for an exact version. Releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Runners and forks
 
 - The Action runs on the runner's own `python3` (3.10 or newer) with nothing to install: Linux and macOS runners. PyYAML is used to read the rules file when present; a JSON rules file needs nothing at all.
-- On a pull request **from a fork**, GitHub gives the job a read-only token and no secrets. The gate still evaluates and still fails the job when the policy is not met, but it cannot post its comment, and hosted mode is unavailable. The verdict is in the job summary instead.
+- On a pull request **from a fork**, GitHub gives the job a read-only token and no secrets. The gate still evaluates, and the verdict is in the job summary, but it cannot post its comment or its status, and hosted mode is unavailable. If your branch rule requires the `Evolune Gate` status, a fork's pull request waits until a maintainer merges it another way. For repositories that take many fork contributions, install the GitHub App instead: it reports on forks too.
 
 ## Design notes
 

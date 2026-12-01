@@ -66,3 +66,19 @@ def test_statement_and_pae():
     payload = json.dumps(st, sort_keys=True, separators=(",", ":")).encode()
     assert pae("application/vnd.in-toto+json", payload).startswith(b"DSSEv1 28 application/vnd.in-toto+json ")
     assert base64.b64decode(base64.b64encode(payload)) == payload
+
+
+def test_editing_the_rules_file_needs_a_human_even_at_zero():
+    edit = ctx(files=[{"path": ".evolune/gate.yml", "additions": 1, "deletions": 1}])
+    assert evaluate(edit, GateRules(min_approvers=0)).status == STATUS_NEEDS_APPROVAL
+    assert evaluate(ctx(), GateRules(min_approvers=0)).status == STATUS_PASS
+    approved = ctx(files=[{"path": ".evolune/gate.yml"}],
+                   reviews=[{"login": "meera", "state": "APPROVED", "submitted_at": "a"}])
+    assert evaluate(approved, GateRules(min_approvers=0)).status == STATUS_PASS
+
+
+def test_rules_parse_from_text():
+    from evolune_gate.config import parse_rules
+    assert parse_rules('{"gate": {"min_approvers": 3}}', "gate.json") == {"min_approvers": 3}
+    assert parse_rules("", ".evolune/gate.yml") is None
+    assert parse_rules(None, ".evolune/gate.yml") is None

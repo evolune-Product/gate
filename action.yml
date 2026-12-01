@@ -7,7 +7,7 @@ branding:
 
 inputs:
   github-token:
-    description: 'Token used to read the pull request and post the gate comment.'
+    description: 'Token used to read the pull request and its base-branch rules, and to post the comment and status.'
     default: ${{ github.token }}
   evolune-api-key:
     description: 'Optional. An Evolune API key with the gate:write scope. When set, the workspace approval policy applies and the attestation is signed.'
@@ -16,14 +16,17 @@ inputs:
     description: 'Evolune API base URL (hosted mode).'
     default: 'https://api.evoluneos.com'
   config-path:
-    description: 'Path to the rules file in the repository.'
+    description: 'Path of the rules file. Always read from the pull request''s base branch.'
     default: '.evolune/gate.yml'
   comment:
     description: 'Post (and keep updating) one comment on the pull request.'
     default: 'true'
   fail-on:
-    description: 'When to fail the job: needs_approval (default), blocked, or never.'
+    description: 'When to fail the job: needs_approval (default), blocked, or never. Use never when a branch rule requires the status instead.'
     default: 'needs_approval'
+  status-context:
+    description: 'Name of the commit status the gate sets and keeps updating (needs statuses: write). Require this in a branch rule. none to turn it off.'
+    default: 'Evolune Gate'
   attestation-path:
     description: 'Where to write the attestation (DSSE envelope over an in-toto Statement).'
     default: 'evolune-gate-attestation.intoto.json'
@@ -63,6 +66,7 @@ runs:
         INPUT_CONFIG_PATH: ${{ inputs.config-path }}
         INPUT_COMMENT: ${{ inputs.comment }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_STATUS_CONTEXT: ${{ inputs.status-context }}
         INPUT_ATTESTATION_PATH: ${{ inputs.attestation-path }}
         INPUT_PR_NUMBER: ${{ inputs.pr-number }}
       run: python3 "${{ github.action_path }}/run.py"

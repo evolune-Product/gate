@@ -65,6 +65,30 @@ def pull_bundle(token: str, repo: str, number: int):
     return pr, commits, files, reviews
 
 
+def get_file(token: str, repo: str, path: str, ref: str) -> str | None:
+    """A file's text at `ref`, or None when it does not exist there."""
+    try:
+        data = get(token, f"/repos/{repo}/contents/{urllib.parse.quote(path)}", {"ref": ref})
+    except GitHubError as exc:
+        if "-> 404" in str(exc):
+            return None
+        raise
+    if isinstance(data, dict) and data.get("encoding") == "base64" and data.get("content"):
+        import base64
+        return base64.b64decode(data["content"]).decode("utf-8", errors="replace")
+    return None
+
+
+def set_status(token: str, repo: str, sha: str, *, state: str, context: str, description: str,
+               target_url: str | None = None) -> None:
+    """One commit status per context: each call replaces the last, so the
+    pull request always shows the current verdict and never a stale one."""
+    body = {"state": state, "context": context, "description": description[:140]}
+    if target_url:
+        body["target_url"] = target_url
+    _request(token, "POST", f"/repos/{repo}/statuses/{sha}", body=body)
+
+
 COMMENT_MARKER = "<!-- evolune-gate -->"
 
 

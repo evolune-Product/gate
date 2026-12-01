@@ -10,16 +10,14 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  statuses: write
 
 jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: .evolune
-          sparse-checkout-cone-mode: false
-
+      # No checkout: the gate reads the pull request and the base branch's
+      # .evolune/gate.yml through the API.
       - name: Evolune Gate
         id: gate
         uses: evolune-Product/gate@v1
@@ -27,11 +25,13 @@ jobs:
           # Optional. With a key, your Evolune approval policy applies and the
           # attestation is signed. Without it, .evolune/gate.yml is the policy.
           evolune-api-key: ${{ secrets.EVOLUNE_API_KEY }}
-          fail-on: needs_approval
+          # The verdict is the "Evolune Gate" commit status, which every run
+          # updates. Require that status in a branch rule; the job never fails.
+          fail-on: never
 
       - name: Keep the attestation with the job
         if: always() && steps.gate.outputs.attestation-path != ''
         uses: actions/upload-artifact@v4
         with:
-          name: evolune-gate-attestation-${{ github.event.pull_request.number }}
+          name: evolune-gate-attestation-${{ github.event.pull_request.number }}-${{ github.run_id }}
           path: ${{ steps.gate.outputs.attestation-path }}

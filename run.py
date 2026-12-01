@@ -28,9 +28,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from evolune_gate import config, github_api  # noqa: E402
 from evolune_gate.engine import (  # noqa: E402
-    ENGINE_VERSION, STATUS_BLOCKED, STATUS_NEEDS_APPROVAL, STATUS_SKIPPED, GateRules, build_statement,
-    context_from_github, evaluate, summary_markdown,
+    ENGINE_VERSION, RULE_FILES, STATUS_BLOCKED, STATUS_NEEDS_APPROVAL, STATUS_PASS, STATUS_SKIPPED, GateRules,
+    build_statement, context_from_github, evaluate, summary_markdown,
 )
+
+# How each verdict shows as the commit status a branch rule can require.
+_STATUS_STATE = {STATUS_PASS: "success", STATUS_SKIPPED: "success",
+                 STATUS_NEEDS_APPROVAL: "pending", STATUS_BLOCKED: "failure"}
+_STATUS_LEAD = {STATUS_PASS: "Approved", STATUS_SKIPPED: "Not agent-authored; not gated",
+                STATUS_NEEDS_APPROVAL: "Waiting", STATUS_BLOCKED: "Blocked"}
+
+
+def _status_description(status: str, reasons: list[str]) -> str:
+    lead = _STATUS_LEAD[status]
+    if status in (STATUS_NEEDS_APPROVAL, STATUS_BLOCKED) and reasons:
+        return f"{lead}: {reasons[0]}"
+    return lead
 
 
 def _input(name: str, default: str = "") -> str:
@@ -100,7 +113,21 @@ def main() -> int:
     if not ctx.repo:
         ctx.repo = repo
 
-    repo_rules = config.load_rules(_input("config-path", ".evolune/gate.yml"))
+    # The rules come from the base branch, never from the checkout: the
+    # checkout holds the pull request's own copy, and a change must not be
+    # judged by rules it rewrote.
+    config_path = _input("config-path", ".evolune/gate.yml")
+    base_ref = (pr.get("base") or {}).get("ref") or ""
+    repo_rules = None
+    if base_ref:
+        try:
+            repo_rules = config.parse_rules(github_api.get_file(token, repo, config_path, base_ref), config_path)
+        except github_api.GitHubError as exc:
+            print(f"::warning::evolune-gate: could not read {config_path} from {base_ref} ({exc}); "
+                  f"using the default rules")
+    print(f"evolune-gate: rules from {config_path} on {base_ref or '?'}: "
+          f"{'found' if repo_rules else 'none, default rules apply'}")
+    rule_files = tuple(dict.fromkeys((config_path.removeprefix("./"),) + RULE_FILES))
     api_key = _input("evolune-api-key")
     api_url = _input("evolune-api-url", "https://api.evoluneos.com")
 
@@ -115,7 +142,7 @@ def main() -> int:
         mode = "hosted"
     else:
         rules = GateRules.from_dict(repo_rules, source="repo-yaml") if repo_rules else GateRules()
-        verdict = evaluate(ctx, rules)
+        verdict = evaluate(ctx, rules, rule_files=rule_files)
         verdict_d = verdict.as_dict()
         status = verdict.status
         envelope, digest, details = None, None, None
@@ -148,6 +175,18 @@ def main() -> int:
         except github_api.GitHubError as exc:
             print(f"::warning::evolune-gate: could not post the PR comment ({exc}); "
                   f"grant `pull-requests: write` to the job")
+
+    context = _input("status-context", "Evolune Gate")
+    if context.lower() not in ("none", "false", "off") and ctx.head_sha:
+        run_url = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}"
+                   f"/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}")
+        try:
+            github_api.set_status(token, repo, ctx.head_sha, state=_STATUS_STATE[status], context=context,
+                                  description=_status_description(status, verdict_d.get("reasons") or []),
+                                  target_url=details or run_url)
+        except github_api.GitHubError as exc:
+            print(f"::warning::evolune-gate: could not set the '{context}' commit status ({exc}); "
+                  f"grant `statuses: write` to the job")
 
     _output("status", status)
     _output("agent", ident.get("vendor") or "")
