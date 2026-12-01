@@ -1,5 +1,5 @@
 name: 'Evolune Gate'
-description: 'Identify which AI agent authored a pull request and enforce an approval policy at the merge — across Claude Code, Codex, Copilot, Devin, Cursor and more.'
+description: 'Identify which AI agent authored a pull request and enforce one approval policy at the merge, whichever vendor wrote it.'
 author: 'Evolune EdgeTech'
 branding:
   icon: 'shield'
