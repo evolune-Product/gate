@@ -1,0 +1,42 @@
+# .evolune/gate.yml — rules for agent-authored pull requests in this repository.
+#
+# Every key is optional. With no file at all, an agent-authored PR needs one
+# human approval and the person who operated the agent cannot be that human.
+
+gate:
+  name: Production merge gate
+
+  # agents (default): gate only pull requests an AI agent authored.
+  # all: apply the same rules to every pull request.
+  scope: agents
+
+  # Distinct human approvals required. Bots never count.
+  min_approvers: 1
+
+  # Only these GitHub logins count as approvers. Empty = any human.
+  approver_logins: []
+
+  # The person who operated the agent (PR author, "Requested by", assignee)
+  # cannot approve the agent's own work.
+  operator_cannot_approve: true
+
+  # Globs that need an approval from `protected_path_approvers`.
+  protected_paths:
+    - "infra/**"
+    - "db/migrations/**"
+    - ".github/workflows/**"
+    - "**/*.tf"
+  protected_path_approvers:
+    - your-cto
+    - platform-lead
+
+  # Blast radius. 0 = unlimited.
+  max_files_changed: 0
+  max_diff_lines: 0
+
+  # Vendor keys: claude_code, github_copilot, openai_codex, devin, cursor,
+  # google_jules, gemini, amazon_kiro, openhands, aider, sweep, factory,
+  # evolune, dependabot, renovate, unknown_bot
+  blocked_agents: []
+  allowed_agents: []
+  block_unidentified_bots: false

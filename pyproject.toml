@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evolune-gate"
+version = "1.0.0"
+description = "Identify the AI agent behind a pull request and enforce an approval policy at the merge, across vendors."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [{ name = "Evolune EdgeTech" }]
+keywords = ["ai-agents", "governance", "github", "pull-requests", "in-toto", "dsse", "claude-code", "copilot", "codex", "devin"]
+classifiers = [
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.optional-dependencies]
+verify = ["cryptography>=42"]
+yaml = ["pyyaml>=6"]
+test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://evoluneos.com/the-gate"
+Source = "https://github.com/evolune-Product/gate"
+
+[project.scripts]
+evolune-gate-verify = "evolune_gate.verify:main"
+
+[tool.setuptools]
+packages = ["evolune_gate"]

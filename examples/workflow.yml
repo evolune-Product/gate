@@ -1,0 +1,37 @@
+# .github/workflows/evolune-gate.yml
+name: Evolune Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .evolune
+          sparse-checkout-cone-mode: false
+
+      - name: Evolune Gate
+        id: gate
+        uses: evolune-Product/gate@v1
+        with:
+          # Optional. With a key, your Evolune approval policy applies and the
+          # attestation is signed. Without it, .evolune/gate.yml is the policy.
+          evolune-api-key: ${{ secrets.EVOLUNE_API_KEY }}
+          fail-on: needs_approval
+
+      - name: Keep the attestation with the job
+        if: always() && steps.gate.outputs.attestation-path != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: evolune-gate-attestation-${{ github.event.pull_request.number }}
+          path: ${{ steps.gate.outputs.attestation-path }}

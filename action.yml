@@ -1,0 +1,68 @@
+name: 'Evolune Gate'
+description: 'Identify which AI agent authored a pull request and enforce an approval policy at the merge — across Claude Code, Codex, Copilot, Devin, Cursor and more.'
+author: 'Evolune EdgeTech'
+branding:
+  icon: 'shield'
+  color: 'orange'
+
+inputs:
+  github-token:
+    description: 'Token used to read the pull request and post the gate comment.'
+    default: ${{ github.token }}
+  evolune-api-key:
+    description: 'Optional. An Evolune API key with the gate:write scope. When set, the workspace approval policy applies and the attestation is signed.'
+    required: false
+  evolune-api-url:
+    description: 'Evolune API base URL (hosted mode).'
+    default: 'https://api.evoluneos.com'
+  config-path:
+    description: 'Path to the rules file in the repository.'
+    default: '.evolune/gate.yml'
+  comment:
+    description: 'Post (and keep updating) one comment on the pull request.'
+    default: 'true'
+  fail-on:
+    description: 'When to fail the job: needs_approval (default), blocked, or never.'
+    default: 'needs_approval'
+  attestation-path:
+    description: 'Where to write the attestation (DSSE envelope over an in-toto Statement).'
+    default: 'evolune-gate-attestation.intoto.json'
+  pr-number:
+    description: 'Override the pull request number (for workflow_dispatch).'
+    required: false
+
+outputs:
+  status:
+    description: 'pass | needs_approval | blocked | skipped'
+    value: ${{ steps.gate.outputs.status }}
+  agent:
+    description: 'Vendor key of the agent that authored the change, or empty.'
+    value: ${{ steps.gate.outputs.agent }}
+  operator:
+    description: 'The human who operated the agent, when found.'
+    value: ${{ steps.gate.outputs.operator }}
+  attestation-path:
+    description: 'Path of the attestation file written by this run.'
+    value: ${{ steps.gate.outputs.attestation-path }}
+  attestation-digest:
+    description: 'SHA-256 of the attested statement.'
+    value: ${{ steps.gate.outputs.attestation-digest }}
+  details-url:
+    description: 'Link to the verdict on the Evolune Gate page (hosted mode).'
+    value: ${{ steps.gate.outputs.details-url }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: gate
+      shell: bash
+      env:
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_EVOLUNE_API_KEY: ${{ inputs.evolune-api-key }}
+        INPUT_EVOLUNE_API_URL: ${{ inputs.evolune-api-url }}
+        INPUT_CONFIG_PATH: ${{ inputs.config-path }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_ATTESTATION_PATH: ${{ inputs.attestation-path }}
+        INPUT_PR_NUMBER: ${{ inputs.pr-number }}
+      run: python3 "${{ github.action_path }}/run.py"

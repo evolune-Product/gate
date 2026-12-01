@@ -1,0 +1,78 @@
+"""A minimal GitHub REST client on the standard library, for the Action.
+
+urllib rather than requests so the Action has no install step: it runs on
+the runner's system Python the moment a workflow references it.
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+
+
+class GitHubError(Exception):
+    pass
+
+
+def _request(token: str, method: str, path: str, *, params: dict | None = None, body: dict | None = None):
+    url = f"{API}{path}"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "evolune-gate",
+        **({"Content-Type": "application/json"} if data else {}),
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        raise GitHubError(f"{method} {path} -> {exc.code}: {detail}") from None
+    except urllib.error.URLError as exc:
+        raise GitHubError(f"{method} {path} -> {exc.reason}") from None
+
+
+def get(token: str, path: str, params: dict | None = None):
+    return _request(token, "GET", path, params=params)
+
+
+def paged(token: str, path: str, max_pages: int = 3) -> list[dict]:
+    out: list[dict] = []
+    for page in range(1, max_pages + 1):
+        items = get(token, path, {"per_page": 100, "page": page})
+        if not isinstance(items, list):
+            break
+        out.extend(items)
+        if len(items) < 100:
+            break
+    return out
+
+
+def pull_bundle(token: str, repo: str, number: int):
+    pr = get(token, f"/repos/{repo}/pulls/{number}")
+    commits = paged(token, f"/repos/{repo}/pulls/{number}/commits")
+    files = paged(token, f"/repos/{repo}/pulls/{number}/files")
+    reviews = paged(token, f"/repos/{repo}/pulls/{number}/reviews")
+    return pr, commits, files, reviews
+
+
+COMMENT_MARKER = "<!-- evolune-gate -->"
+
+
+def upsert_comment(token: str, repo: str, number: int, body: str) -> int:
+    text = f"{COMMENT_MARKER}\n{body}"
+    for c in paged(token, f"/repos/{repo}/issues/{number}/comments", max_pages=2):
+        if COMMENT_MARKER in (c.get("body") or ""):
+            out = _request(token, "PATCH", f"/repos/{repo}/issues/comments/{c['id']}", body={"body": text})
+            return int(out.get("id") or c["id"])
+    out = _request(token, "POST", f"/repos/{repo}/issues/{number}/comments", body={"body": text})
+    return int(out.get("id") or 0)
