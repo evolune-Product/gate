@@ -27,7 +27,7 @@ import fnmatch
 import re
 from dataclasses import asdict, dataclass, field
 
-ENGINE_VERSION = "1.0.1"
+ENGINE_VERSION = "1.0.2"
 
 # Where a repository keeps its gate rules. The rules are always read from the
 # pull request's *base* branch, never from the pull request itself, and a pull
@@ -185,6 +185,7 @@ class Review:
     state: str                   # APPROVED | CHANGES_REQUESTED | DISMISSED | COMMENTED
     submitted_at: str = ""       # ISO-8601; lexical order is chronological order
     is_bot: bool = False
+    commit_id: str = ""          # the commit the review was given on; "" = not known
 
 
 @dataclass
@@ -207,6 +208,11 @@ class GateContext:
     assignees: list[str] = field(default_factory=list)
     review_score: int | None = None    # 0-100 from any reviewer (Evolune, CodeRabbit…), if known
     cost_cents: int | None = None      # what the change cost to produce, if known
+    # GitHub's own counts for the PR. When fewer files or commits were fetched
+    # than these say exist, the gate cannot see the whole change and fails
+    # closed rather than judge the part it saw. 0 = not known.
+    changed_files: int = 0
+    commit_count: int = 0
 
     @classmethod
     def from_dict(cls, d: dict) -> "GateContext":
@@ -247,6 +253,8 @@ def context_from_github(pr: dict, commits: list[dict], files: list[dict], review
         url=pr.get("html_url") or "",
         labels=[(label or {}).get("name", "") for label in (pr.get("labels") or []) if label],
         assignees=[(a or {}).get("login", "") for a in (pr.get("assignees") or []) if a],
+        changed_files=int(pr.get("changed_files") or 0),
+        commit_count=int(pr.get("commits") or 0),
     )
     for c in commits or []:
         git = c.get("commit") or {}
@@ -275,6 +283,7 @@ def context_from_github(pr: dict, commits: list[dict], files: list[dict], review
             login=ru["login"], state=(r.get("state") or "").upper(),
             submitted_at=r.get("submitted_at") or "",
             is_bot=(ru.get("type") == "Bot") or ru["login"].lower().endswith("[bot]"),
+            commit_id=r.get("commit_id") or "",
         ))
     return ctx
 
@@ -289,6 +298,10 @@ class GateRules:
     min_approvers: int = 1
     approver_logins: list[str] = field(default_factory=list)       # empty = any human
     operator_cannot_approve: bool = True
+    # Only an approval of the PR's current head commit counts. Without it, a
+    # human approves commit A, the agent pushes commit B, and B merges on an
+    # approval nobody gave it (GitHub's "dismiss stale approvals", built in).
+    require_fresh_approval: bool = True
     protected_paths: list[str] = field(default_factory=list)       # fnmatch globs
     protected_path_approvers: list[str] = field(default_factory=list)
     max_files_changed: int = 0            # 0 = unlimited
@@ -551,15 +564,15 @@ def tally_approvals(ctx: GateContext, rules: GateRules, identity: Identity) -> d
     """Latest review state per login decides; a later CHANGES_REQUESTED or
     DISMISSED cancels an earlier APPROVED. Bots, the PR author and — unless
     switched off — the agent's operator never count."""
-    latest: dict[str, tuple[str, bool]] = {}
+    latest: dict[str, tuple[str, bool, str]] = {}
     for r in sorted(ctx.reviews, key=lambda r: r.submitted_at or ""):
         if r.state in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest[r.login] = (r.state, r.is_bot)
+            latest[r.login] = (r.state, r.is_bot, r.commit_id)
 
     counted: list[str] = []
     excluded: list[dict] = []
     changes_requested: list[str] = []
-    for login, (state, is_bot) in latest.items():
+    for login, (state, is_bot, commit_id) in latest.items():
         if state == "CHANGES_REQUESTED":
             if not (is_bot or is_bot_login(login)):
                 changes_requested.append(login)
@@ -574,6 +587,9 @@ def tally_approvals(ctx: GateContext, rules: GateRules, identity: Identity) -> d
             excluded.append({"login": login, "reason": "operator"})
         elif rules.approver_logins and not _matches(login, rules.approver_logins):
             excluded.append({"login": login, "reason": "not_an_approver"})
+        elif (rules.require_fresh_approval and commit_id and ctx.head_sha
+              and commit_id != ctx.head_sha):
+            excluded.append({"login": login, "reason": "stale", "commit": commit_id[:7]})
         else:
             counted.append(login)
     return {"counted": counted, "excluded": excluded, "changes_requested": changes_requested}
@@ -624,15 +640,28 @@ def evaluate(ctx: GateContext, rules: GateRules, *, rule_files: tuple[str, ...] 
             blocked.append(f"Review score {ctx.review_score} is below the required {rules.min_review_score}.")
 
     hits = protected_hits(ctx, rules)
+    # Fewer files than GitHub says the PR changes: a protected path or a size
+    # cap could sit in the part we never saw, so judge it as if one does.
+    incomplete = bool(ctx.changed_files and len(ctx.files) < ctx.changed_files) or bool(
+        ctx.commit_count and len(ctx.commits) < ctx.commit_count)
+    if incomplete and rules.protected_paths and not hits:
+        hits = [{"pattern": "(unseen files)", "paths": [], "count": max(ctx.changed_files - len(ctx.files), 0)}]
     verdict.protected_hits = hits
+    if rules.max_files_changed and ctx.changed_files > rules.max_files_changed and len(ctx.files) <= rules.max_files_changed:
+        blocked.append(f"Change touches {ctx.changed_files} files; the policy allows {rules.max_files_changed}.")
 
     rule_edits = sorted({f["path"] for f in ctx.files if f.get("path") in rule_files})
 
     tally = tally_approvals(ctx, rules, identity)
     have = len(tally["counted"])
     need = rules.min_approvers
-    if (hits or rule_edits) and need < 1:
+    if (hits or rule_edits or incomplete) and need < 1:
         need = 1
+    if incomplete:
+        line = (f"GitHub returned {len(ctx.files)} of {ctx.changed_files or len(ctx.files)} changed files and "
+                f"{len(ctx.commits)} of {ctx.commit_count or len(ctx.commits)} commits; the unseen part is "
+                f"judged as if it touched a protected path.")
+        (waiting if have < need else verdict.reasons).append(line)
     if rule_edits:
         line = (f"Edits the gate's own rules ({', '.join(rule_edits)}), so a human must approve it; "
                 f"the new rules apply only once merged.")
@@ -652,6 +681,10 @@ def evaluate(ctx: GateContext, rules: GateRules, *, rule_files: tuple[str, ...] 
         else:
             verdict.reasons.append(f"Protected path(s) {patterns} changed; approved by {', '.join(tally['counted'])}.")
     for ex in tally["excluded"]:
+        if ex["reason"] == "stale":
+            line = (f"@{ex['login']} approved an earlier commit ({ex['commit']}); "
+                    f"the latest changes need a fresh approval.")
+            (waiting if have < need else verdict.reasons).append(line)
         if ex["reason"] == "operator":
             line = f"@{ex['login']} operated the agent and cannot approve its own work."
             # Only a reason to wait while the requirement is unmet; once other

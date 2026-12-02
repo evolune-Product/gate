@@ -119,7 +119,7 @@ Outputs: `status`, `agent`, `operator`, `attestation-path`, `attestation-digest`
 
 ## Versions
 
-`@v1` follows the latest 1.x release; pin `@v1.0.1` (or a commit SHA) for an exact version. Releases are listed in [CHANGELOG.md](CHANGELOG.md).
+`@v1` follows the latest 1.x release; pin `@v1.0.2` (or a commit SHA) for an exact version. Releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Runners and forks
 
@@ -130,6 +130,8 @@ Outputs: `status`, `agent`, `operator`, `attestation-path`, `attestation-digest`
 
 - `evolune_gate/engine.py` is pure Python, standard library only, and is the same file the Evolune backend runs. A verdict never depends on which path produced it.
 - Approval counting uses the **latest review state per login**: a later "changes requested" cancels an earlier approval.
+- **Only an approval of the latest commit counts** (`require_fresh_approval`, on by default). A push after the approval needs a fresh one, the same as GitHub's "dismiss stale approvals".
+- If GitHub returns fewer files or commits than the pull request has (it caps at 3000 files and 250 commits), the gate fails closed: a human must approve, and a protected-path approver when you have protected paths.
 - The gate never reads code and never calls a model. It reads what GitHub already records about the PR.
 
 Apache-2.0. Built by [Evolune EdgeTech](https://evolune.in) — see [evoluneos.com/the-gate](https://evoluneos.com/the-gate).

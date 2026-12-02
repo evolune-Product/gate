@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2
+
+Security fixes from a pre-production review.
+
+- **An approval of an older commit no longer counts.** A human approved commit A, the agent pushed commit B, and the gate passed B on that approval. Only an approval of the pull request's latest commit now counts (`require_fresh_approval`, on by default; set it to `false` to go back).
+- **A pull request too large for GitHub to list in full fails closed.** The gate read at most 300 files, so a protected path or a size cap could hide past them. It now reads up to GitHub's own caps (3000 files, 250 commits) and, when GitHub returns fewer than the pull request has, requires a human, and a protected-path approver when there are protected paths. Size caps use GitHub's count.
+- **The gate's comment can no longer be pre-empted.** Anyone could paste the comment marker into a comment of their own and the gate would try to edit it. Only a comment written by a bot account is treated as the gate's.
+
+
 ## 1.0.1
 
 Fixes found by an end-to-end test on a real repository. Upgrade by keeping `@v1`; to get the new reporting, update your workflow as in the README's Quick start.

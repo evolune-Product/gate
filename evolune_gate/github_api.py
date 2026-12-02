@@ -59,8 +59,10 @@ def paged(token: str, path: str, max_pages: int = 3) -> list[dict]:
 
 def pull_bundle(token: str, repo: str, number: int):
     pr = get(token, f"/repos/{repo}/pulls/{number}")
-    commits = paged(token, f"/repos/{repo}/pulls/{number}/commits")
-    files = paged(token, f"/repos/{repo}/pulls/{number}/files")
+    # Up to GitHub's own caps (250 commits, 3000 files per pull request); the
+    # engine compares what came back with the PR's totals and fails closed.
+    commits = paged(token, f"/repos/{repo}/pulls/{number}/commits", max_pages=3)
+    files = paged(token, f"/repos/{repo}/pulls/{number}/files", max_pages=30)
     reviews = paged(token, f"/repos/{repo}/pulls/{number}/reviews")
     return pr, commits, files, reviews
 
@@ -95,7 +97,9 @@ COMMENT_MARKER = "<!-- evolune-gate -->"
 def upsert_comment(token: str, repo: str, number: int, body: str) -> int:
     text = f"{COMMENT_MARKER}\n{body}"
     for c in paged(token, f"/repos/{repo}/issues/{number}/comments", max_pages=2):
-        if COMMENT_MARKER in (c.get("body") or ""):
+        # A bot's comment only (the job token posts as github-actions[bot]):
+        # anyone can paste the marker into a comment of their own.
+        if (c.get("user") or {}).get("type") == "Bot" and COMMENT_MARKER in (c.get("body") or ""):
             out = _request(token, "PATCH", f"/repos/{repo}/issues/comments/{c['id']}", body={"body": text})
             return int(out.get("id") or c["id"])
     out = _request(token, "POST", f"/repos/{repo}/issues/{number}/comments", body={"body": text})

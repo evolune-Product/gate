@@ -20,6 +20,10 @@ gate:
   # cannot approve the agent's own work.
   operator_cannot_approve: true
 
+  # Only an approval of the PR's latest commit counts: a push after the
+  # approval needs a fresh one.
+  require_fresh_approval: true
+
   # Globs that need an approval from `protected_path_approvers`.
   protected_paths:
     - "infra/**"
